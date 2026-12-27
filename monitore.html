@@ -12,7 +12,8 @@ button:focus{border-color:#fff;box-shadow:0 0 22px #9146ff;background:#2c2066}
 .m{width:524px;border:4px solid #333a5c;border-radius:18px;background:#0b0d18;padding:8px}
 .m.on{border-color:#fff;box-shadow:0 0 26px #9146ff}
 .four .m{width:700px;margin:0 43px}
-.scr{width:500px;height:300px;background:#000;overflow:hidden;margin:0 auto}.four .scr{width:676px;height:326px}
+.scr{width:500px;height:300px;background:#000;overflow:hidden;margin:0 auto}.four .scr{width:676px;height:300px}
+.two .m{width:796px}.two .scr{width:772px;height:434px}
 .scr iframe{display:block;border:0;pointer-events:none}
 .m button{display:flex;justify-content:space-between;align-items:center;width:100%;height:52px;margin-top:8px;padding:0 16px;font-size:24px;font-weight:700;border-radius:12px}
 .m button small{font-size:18px;font-weight:400;color:#9aa6e0}
@@ -20,7 +21,7 @@ button:focus{border-color:#fff;box-shadow:0 0 22px #9146ff;background:#2c2066}
 </style></head><body>
 <div id="app">
  <h1>Gerade <b>live</b></h1>
- <div id="top"><button id="prev">‹ Seite</button><button id="next">Seite ›</button><button id="num"></button><button id="back">Zurück</button></div>
+ <div id="top"><button id="prev">‹ Seite</button><button id="next">Seite ›</button><button id="num"></button><button id="login">Bei Twitch anmelden</button><button id="back">Zurück</button></div>
  <div id="grid"></div>
  <div id="info">OK: Kanal in der Twitch-App öffnen · Zurück-Taste: zurück zu deinen Streamern</div>
 </div>
@@ -30,7 +31,7 @@ button:focus{border-color:#fff;box-shadow:0 0 22px #9146ff;background:#2c2066}
 const $=s=>document.querySelector(s);
 const q=new URLSearchParams(location.search||location.hash.slice(1)),zur=q.get('r')||'',names=(q.get('c')||'').split(',').filter(n=>/^[a-z0-9_]{2,25}$/.test(n));
 let per=6,page=0;
-try{per=+localStorage.getItem('pixelboxer-monitore')===4?4:6}catch(e){}
+try{const v=+localStorage.getItem('pixelboxer-monitore');per=v===2||v===4?v:6}catch(e){}
 const pages=()=>Math.max(1,Math.ceil(names.length/per));
 // niedrigste Stufe waehlen: 160p, sonst die kleinste, die Twitch anbietet
 function low(p){
@@ -41,26 +42,46 @@ function low(p){
  if(p.getQuality()!==k.group)p.setQuality(k.group);
  return k.name||k.group;
 }
+// Videos nacheinander starten; wer nicht laeuft, wird neu geladen (hoechstens 3x)
+const START=2500,WARTEN=45000,HAENGT=20000,MAX=3;
+let tvs=[],naechster=0;
+function start(t){
+ t.scr.innerHTML='';t.p=null;t.lief=false;t.seit=Date.now();t.st.textContent=t.n_?'lädt neu …':'lädt …';
+ const p=t.p=new Twitch.Player(t.scr.id,{channel:t.n,parent:[location.hostname],width:'100%',height:'100%',muted:true,autoplay:true,controls:false});
+ const f=t.scr.querySelector('iframe');if(f)f.tabIndex=-1;
+ const set=()=>{if(t.p!==p)return;const q=low(p);if(q)t.st.textContent=q};
+ p.addEventListener(Twitch.Player.PLAYING,()=>{if(t.p!==p)return;t.lief=true;t.seit=Date.now();set();[2000,5000,10000].forEach(ms=>setTimeout(set,ms))});
+ p.addEventListener(Twitch.Player.OFFLINE,()=>{t.aus=true;t.st.textContent='offline'});
+ p.addEventListener(Twitch.Player.PLAYBACK_BLOCKED,()=>t.st.textContent='Autoplay blockiert');
+}
+setInterval(()=>{
+ const jetzt=Date.now();
+ for(const t of tvs){
+  if(!t.p||t.aus||jetzt<naechster)continue;
+  let steht=!t.lief;
+  if(t.lief){try{steht=t.p.isPaused()}catch(e){}if(!steht){t.seit=jetzt;continue}}
+  if(jetzt-t.seit<(t.lief?HAENGT:WARTEN))continue;
+  if(t.n_>=MAX){t.st.textContent='hängt · OK öffnet den Kanal';continue}
+  t.n_++;naechster=jetzt+START;start(t);
+ }
+},3000);
+let lauf=0;
 function build(){
  page=Math.min(page,pages()-1);
- const g=$('#grid');g.innerHTML='';g.className=per===4?'four':'';
+ const g=$('#grid');g.innerHTML='';g.className=per===4?'four':per===2?'two':'';tvs=[];const meins=++lauf;
  $('#num').textContent=per+' Monitore';
  $('#prev').style.display=$('#next').style.display=pages()>1?'':'none';
  if(!names.length){g.textContent='Keine Live-Streamer übergeben.';return}
- g.style.top=names.length<=3&&per===6?'270px':'108px';
+ g.style.top=per===2?'200px':names.length<=3&&per===6?'270px':'108px';
  names.slice(page*per,(page+1)*per).forEach((n,i)=>{
-  const m=document.createElement('div');m.className='m';m.innerHTML='<div class="scr" id="s'+i+'"></div><button><span></span><small>lädt …</small></button>';
+  const m=document.createElement('div');m.className='m';m.innerHTML='<div class="scr" id="s'+meins+'_'+i+'"></div><button><span></span><small>wartet …</small></button>';
   m.querySelector('span').textContent=n;g.appendChild(m);
   const b=m.querySelector('button'),st=m.querySelector('small');
   b.onfocus=()=>m.classList.add('on');b.onblur=()=>m.classList.remove('on');
   b.onclick=()=>join(n);
   if(!window.Twitch){st.textContent='Twitch nicht erreichbar';return}
-  const p=new Twitch.Player('s'+i,{channel:n,parent:[location.hostname],width:'100%',height:'100%',muted:true,autoplay:true,controls:false});
-  const f=m.querySelector('iframe');if(f)f.tabIndex=-1;
-  const set=()=>{const q=low(p);if(q)st.textContent=q};
-  p.addEventListener(Twitch.Player.PLAYING,()=>{set();[2000,5000,10000].forEach(t=>setTimeout(set,t))});
-  p.addEventListener(Twitch.Player.OFFLINE,()=>st.textContent='offline');
-  p.addEventListener(Twitch.Player.PLAYBACK_BLOCKED,()=>st.textContent='Autoplay blockiert');
+  const t={n,st,scr:m.querySelector('.scr'),n_:0};tvs.push(t);
+  setTimeout(()=>{if(meins===lauf)start(t)},i*START);
  });
  (g.querySelector('button')||$('#back')).focus();
 }
@@ -70,7 +91,8 @@ const back=()=>history.length>1?history.back():window.close();
 $('#back').onclick=back;
 $('#prev').onclick=()=>{page=(page+pages()-1)%pages();build();$('#prev').focus()};
 $('#next').onclick=()=>{page=(page+1)%pages();build();$('#next').focus()};
-$('#num').onclick=()=>{per=per===6?4:6;page=0;try{localStorage.setItem('pixelboxer-monitore',per)}catch(e){}build();$('#num').focus()};
+$('#login').onclick=()=>{location.href='https://www.twitch.tv/login'};
+$('#num').onclick=()=>{per=per===6?2:per===2?4:6;page=0;try{localStorage.setItem('pixelboxer-monitore',per)}catch(e){}build();$('#num').focus()};
 addEventListener('keydown',e=>{
  if(e.key==='Escape'||e.key==='Backspace'||e.key==='GoBack'){e.preventDefault();return back()}
  if(!e.key.startsWith('Arrow'))return;e.preventDefault();
